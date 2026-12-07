@@ -1,5 +1,5 @@
 // index.js - Titik Masuk dan Pengelola Koneksi Bot WhatsApp Baileys
-import { makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestWaWebVersion, fetchLatestBaileysVersion, Browsers } from '@whiskeysockets/baileys';
+import { makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import readline from 'readline';
@@ -9,6 +9,7 @@ import { messageHandler, isBotActiveNow } from './handler.js';
 import { initMongo } from './lib/rpg.js';
 import { syncAiConfigFromMongo } from './lib/ai.js';
 import { patchSoundStickerProto } from './lib/soundStickerProto.js';
+import { resolveWaWebVersion } from './lib/waVersion.js';
 
 patchSoundStickerProto();
 
@@ -112,6 +113,8 @@ server.listen(PORT, () => {
   console.log(`🌐 Server Web Health Check aktif di port ${PORT}`);
 });
 
+let consecutiveFailures = 0;
+
 /**
  * Fungsi Utama Memulai Bot WhatsApp
  */
@@ -140,13 +143,8 @@ async function startBot() {
   }
 
   const { state, saveCreds } = await useMultiFileAuthState('./session');
-  let version, isLatest;
-  try {
-    ({ version, isLatest } = await fetchLatestWaWebVersion({}));
-  } catch {
-    ({ version, isLatest } = await fetchLatestBaileysVersion());
-  }
-  console.log(`ℹ️ Menggunakan WA Web versi v${version.join('.')} (Latest: ${isLatest})`);
+  const { version, isLatest, source } = await resolveWaWebVersion();
+  console.log(`ℹ️ Menggunakan WA Web versi v${version.join('.')} (Latest: ${isLatest}, Source: ${source})`);
 
   // 2. Setup Socket Baileys
   const sock = makeWASocket({
@@ -222,9 +220,10 @@ async function startBot() {
         : null;
       
       const isLoggedOut = statusCode === DisconnectReason.loggedOut;
-      console.log(`⚠️ Koneksi terputus (Alasan: ${lastDisconnect?.error?.message || statusCode}). Reconnect: ${!isLoggedOut}`);
+      console.log(`⚠️ Koneksi terputus (Alasan: ${lastDisconnect?.error?.message || statusCode} | Kode: ${statusCode ?? '-'}). Reconnect: ${!isLoggedOut}`);
 
       if (isLoggedOut) {
+        consecutiveFailures = 0;
         console.log('❌ Sesi WhatsApp telah kedaluwarsa atau di-logout dari HP.');
         console.log('🧹 Menghapus sesi lama dan membuat kode pairing baru...');
         try {
@@ -236,10 +235,15 @@ async function startBot() {
           startBot();
         }, 3000);
       } else {
-        console.log('🔄 Menyambungkan ulang ke server WhatsApp...');
-        setTimeout(() => startBot(), 3000);
+        consecutiveFailures = statusCode === DisconnectReason.restartRequired ? 0 : consecutiveFailures + 1;
+        const delayMs = statusCode === DisconnectReason.restartRequired
+          ? 1500
+          : Math.min(30000, 3000 * consecutiveFailures);
+        console.log(`🔄 Menyambungkan ulang ke server WhatsApp dalam ${Math.round(delayMs / 1000)} detik...`);
+        setTimeout(() => startBot(), delayMs);
       }
     } else if (connection === 'open') {
+      consecutiveFailures = 0;
       saveCreds().catch(() => {});
       console.log('\n====================================================');
       console.log(`✅ BERHASIL TERHUBUNG! ${config.botName} siap digunakan.`);

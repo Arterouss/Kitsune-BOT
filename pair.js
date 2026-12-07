@@ -3,8 +3,6 @@ import {
   makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestWaWebVersion,
-  fetchLatestBaileysVersion,
   Browsers
 } from '@whiskeysockets/baileys';
 import { Boom } from '@hapi/boom';
@@ -13,6 +11,7 @@ import qrcode from 'qrcode-terminal';
 import fs from 'fs';
 import path from 'path';
 import { config } from './config.js';
+import { resolveWaWebVersion } from './lib/waVersion.js';
 
 const sessionDir = path.resolve('./session');
 const arg = (process.argv[2] || '').trim();
@@ -51,15 +50,8 @@ async function getPairingSession() {
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-  let waVersion;
-  try {
-    const waWeb = await fetchLatestWaWebVersion({});
-    waVersion = waWeb.version;
-  } catch {
-    const fallback = await fetchLatestBaileysVersion();
-    waVersion = fallback.version;
-  }
-  console.log(`ℹ️ Menggunakan WA Web versi v${waVersion.join('.')}`);
+  const { version: waVersion, isLatest, source } = await resolveWaWebVersion();
+  console.log(`ℹ️ Menggunakan WA Web versi v${waVersion.join('.')} (Latest: ${isLatest}, Source: ${source})`);
 
   const sock = makeWASocket({
     version: waVersion,
